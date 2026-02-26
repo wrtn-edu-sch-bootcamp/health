@@ -1,13 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-
-type RiskCategory = 'self-care' | 'pharmacy' | 'hospital';
-
-interface CheckResult {
-  answers: Record<number, boolean | null>;
-  totalScore: number;
-  riskCategory: RiskCategory;
-}
+import type { CheckResult } from '../types';
+import { scoreToRiskLevel } from '../config/risk';
 
 const questions = [
   { id: 1, text: '호흡곤란이 있나요?', score: 3 },
@@ -19,11 +13,6 @@ const questions = [
   { id: 7, text: '만성질환이 있나요?', score: 1, isWeight: true },
 ];
 
-function calculateRiskCategory(score: number): RiskCategory {
-  if (score <= 1) return 'self-care';
-  if (score <= 3) return 'pharmacy';
-  return 'hospital';
-}
 
 export default function CheckPage() {
   const navigate = useNavigate();
@@ -60,22 +49,18 @@ export default function CheckPage() {
 
   const handleSubmit = () => {
     const totalScore = calculateScore();
-    const riskCategory = calculateRiskCategory(totalScore);
+    const riskLevel = scoreToRiskLevel(totalScore);
 
     const checkResult: CheckResult = {
       answers,
       totalScore,
-      riskCategory,
+      riskLevel,
     };
 
     console.log('=== 위험도 체크 결과 ===');
     console.log('답변:', answers);
     console.log('총점:', totalScore);
-    console.log('위험 카테고리:', riskCategory);
-    console.log('권장 조치:', 
-      riskCategory === 'self-care' ? '자가 관리' :
-      riskCategory === 'pharmacy' ? '약국 상담' : '병원 권장'
-    );
+    console.log('위험도:', riskLevel);
 
     navigate('/result', { 
       state: { 

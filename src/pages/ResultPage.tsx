@@ -1,106 +1,65 @@
+import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import type { AnalysisResult, CheckResult, MedicineAnalysis } from '../types';
+import { getRiskConfig } from '../config/risk';
+import { analyzePrescription } from '../services/ai';
+import MedicineCard from '../components/MedicineCard';
 
-interface MedicineAnalysis {
-  medicineName: string;
-  purpose: string;
-  usage: string;
-  cautions: string[];
-  sideEffects: string[];
-  conflictWarning?: string;
-}
-
-interface AnalysisResult {
-  riskLevel: 'low' | 'medium' | 'high';
-  riskDescription: string;
-  hospitalRecommendation: string;
-  medicines: MedicineAnalysis[];
-  actionGuide: string[];
-}
-
-type RiskCategory = 'self-care' | 'pharmacy' | 'hospital';
-
-interface CheckResult {
-  answers: Record<number, boolean | null>;
-  totalScore: number;
-  riskCategory: RiskCategory;
-}
-
-const riskConfig: Record<RiskCategory, {
-  label: string;
-  action: string;
-  bg: string;
-  border: string;
-  text: string;
-  icon: string;
-}> = {
-  'self-care': {
-    label: '자가 관리 가능',
-    action: '현재 상태는 집에서 충분히 관리할 수 있습니다.',
-    bg: 'bg-green-50',
-    border: 'border-green-200',
-    text: 'text-green-800',
-    icon: '🟢',
-  },
-  'pharmacy': {
-    label: '약국 상담 권장',
-    action: '가까운 약국에서 약사와 상담하는 것을 권장합니다.',
-    bg: 'bg-yellow-50',
-    border: 'border-yellow-200',
-    text: 'text-yellow-800',
-    icon: '🟡',
-  },
-  'hospital': {
-    label: '병원 방문 권장',
-    action: '현재 상태는 병원 방문이 권장됩니다.',
-    bg: 'bg-red-50',
-    border: 'border-red-200',
-    text: 'text-red-800',
-    icon: '🔴',
-  },
-};
-
-const fallbackData = {
-  checkResult: {
-    totalScore: 5,
-    riskCategory: 'hospital' as RiskCategory,
-    answers: {},
-  },
-  analysisResult: {
-    riskLevel: 'high' as const,
-    riskDescription: '고열이 3일 이상 지속되고 만성질환을 보유하고 있어 주의가 필요합니다.',
-    hospitalRecommendation:
-      '고열이 3일 이상 지속되면 세균성 감염 가능성이 있습니다. 특히 만성질환이 있는 경우 합병증 위험이 증가할 수 있어 대면 진찰이 필요합니다. 의사 선생님의 직접적인 검진을 통해 정확한 원인을 파악하고 적절한 치료를 받으시는 것이 안전합니다.',
-    medicines: [
-      {
-        medicineName: '슈도에바스트서방캡슐',
-        purpose: '코막힘 완화',
-        usage: '1일 2회, 식후 복용',
-        cautions: ['고혈압 환자 주의', '심장질환 환자 복용 전 상담 필요'],
-        sideEffects: ['두통', '불면', '심박수 증가'],
-        conflictWarning: '고혈압 환자는 혈압 상승 위험이 있어 주의가 필요합니다.',
-      },
-    ],
-    actionGuide: [
-      '가까운 병원에 방문하여 대면 진찰을 받으세요.',
-      '처방약 복용 전 기저질환 관련 주의사항을 확인하세요.',
-      '38.5도 이상 고열이 지속되면 해열제를 복용하고 수분을 충분히 섭취하세요.',
-      '증상이 급격히 악화되면 응급실을 방문하세요.',
-    ],
-  },
-};
+const DEFAULT_CHECK: CheckResult = { totalScore: 0, riskLevel: 'low', answers: {} };
 
 export default function ResultPage() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const checkResult: CheckResult = location.state?.checkResult ?? fallbackData.checkResult;
-  const analysisResult: AnalysisResult | null = location.state?.analysisResult ?? fallbackData.analysisResult;
+  const checkResult: CheckResult = location.state?.checkResult ?? DEFAULT_CHECK;
+  const inputData = location.state?.inputData as {
+    symptoms: string;
+    doctorAdvice: string;
+    imageBase64: string | null;
+  } | undefined;
 
-  const risk = riskConfig[checkResult.riskCategory];
+  const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // ─── 핵심: riskLevel 하나로 모든 UI를 결정 ───
+  const riskLevel = analysisResult?.riskLevel ?? checkResult.riskLevel;
+  const risk = getRiskConfig(riskLevel);
+  const drugs: MedicineAnalysis[] = analysisResult?.medicines ?? [];
+  const recommendation = analysisResult?.hospitalRecommendation ?? risk.description;
+
+  // ─── API 호출 ───
+  useEffect(() => {
+    if (!inputData) return;
+
+    let cancelled = false;
+    const fetchAnalysis = async () => {
+      setIsLoading(true);
+      setError(null);
+      try {
+        const result = await analyzePrescription(
+          inputData.symptoms,
+          inputData.doctorAdvice,
+          inputData.imageBase64,
+        );
+        if (!cancelled) setAnalysisResult(result);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'AI 분석 중 오류가 발생했습니다.');
+        }
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+
+    fetchAnalysis();
+    return () => { cancelled = true; };
+  }, [inputData]);
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-blue-50 to-white">
       <div className="max-w-md mx-auto px-5 py-4">
+
         {/* Header */}
         <header className="mb-4">
           <button
@@ -117,27 +76,49 @@ export default function ResultPage() {
               Step 3
             </span>
           </div>
-          <h1 className="text-lg font-bold text-gray-900">
-            행동 가이드 결과
-          </h1>
-          <p className="text-gray-600 text-sm mt-1">
-            지금 무엇을 해야 하는지 안내해드립니다
-          </p>
+          <h1 className="text-lg font-bold text-gray-900">행동 가이드 결과</h1>
+          <p className="text-gray-600 text-sm mt-1">지금 무엇을 해야 하는지 안내해드립니다</p>
         </header>
 
-        {/* 1. 위험도 레벨 표시 */}
+        {/* 1. 위험도 레벨 배너 — riskLevel 기준 */}
         <section className={`rounded-xl p-5 mb-4 border ${risk.bg} ${risk.border}`}>
           <div className="flex items-center gap-3 mb-3">
             <span className="text-2xl">{risk.icon}</span>
             <h2 className={`text-lg font-bold ${risk.text}`}>{risk.label}</h2>
           </div>
-          <p className={`text-sm font-medium ${risk.text}`}>
-            {risk.action}
-          </p>
+          <p className={`text-sm font-medium ${risk.text}`}>{risk.description}</p>
         </section>
 
-        {/* 2. 병원 권고 이유 설명 */}
-        {analysisResult && (
+        {/* 2. 로딩 */}
+        {isLoading && (
+          <section className="bg-white rounded-xl p-8 shadow-sm border border-gray-100 mb-4 text-center">
+            <div className="animate-spin w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full mx-auto mb-3" />
+            <p className="text-sm font-medium text-gray-700">AI가 처방전을 분석하고 있습니다...</p>
+            <p className="text-xs text-gray-400 mt-1">최대 30초 정도 소요될 수 있습니다</p>
+          </section>
+        )}
+
+        {/* 2-1. 에러 */}
+        {error && (
+          <section className="bg-red-50 rounded-xl p-5 border border-red-200 mb-4">
+            <div className="flex items-center gap-2 mb-2">
+              <svg className="w-5 h-5 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+              <h2 className="font-semibold text-red-800">분석 오류</h2>
+            </div>
+            <p className="text-sm text-red-700 mb-3">{error}</p>
+            <button
+              onClick={() => window.location.reload()}
+              className="text-sm font-medium text-red-700 underline hover:text-red-900"
+            >
+              다시 시도하기
+            </button>
+          </section>
+        )}
+
+        {/* 3. 판단 근거 — riskLevel 기준 fallback */}
+        {!isLoading && (
           <section className="bg-white rounded-xl p-5 shadow-sm border border-gray-100 mb-4">
             <div className="flex items-center gap-2 mb-3">
               <svg className="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -146,79 +127,45 @@ export default function ResultPage() {
               <h2 className="font-semibold text-gray-900">왜 이런 판단이 나왔나요?</h2>
             </div>
             <p className="text-sm text-gray-700 leading-relaxed whitespace-pre-line">
-              {analysisResult.hospitalRecommendation}
+              {recommendation}
+            </p>
+            <p className="text-xs text-gray-400 mt-2">
+              위험도 점수: {checkResult.totalScore}점
             </p>
           </section>
         )}
 
-        {/* 3. 처방약 해석 + 기저질환 충돌 */}
-        {analysisResult && analysisResult.medicines.length > 0 && (
-          <section className="bg-white rounded-xl p-5 shadow-sm border border-gray-100 mb-4">
-            <div className="flex items-center gap-2 mb-4">
+        {/* 4. 처방약 카드 — drugs 배열을 map()으로 순회 */}
+        {!isLoading && drugs.length > 0 && (
+          <section className="mb-4">
+            <div className="flex items-center gap-2 mb-3">
               <svg className="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
               </svg>
-              <h2 className="font-semibold text-gray-900">처방약 해석</h2>
+              <h2 className="font-semibold text-gray-900">
+                처방약 해석
+                <span className="ml-2 text-xs font-normal text-gray-500">총 {drugs.length}개</span>
+              </h2>
             </div>
-            <div className="space-y-4">
-              {analysisResult.medicines.map((med, idx) => (
-                <div key={idx} className="bg-blue-50 rounded-lg p-4">
-                  <h3 className="font-bold text-blue-900 text-sm mb-3">
-                    {med.medicineName}
-                  </h3>
-                  <div className="space-y-2 text-sm">
-                    <div className="flex gap-3">
-                      <span className="text-blue-600 font-medium min-w-[60px]">목적</span>
-                      <span className="text-gray-700">{med.purpose}</span>
-                    </div>
-                    <div className="flex gap-3">
-                      <span className="text-blue-600 font-medium min-w-[60px]">복용법</span>
-                      <span className="text-gray-700">{med.usage}</span>
-                    </div>
-                    {med.cautions.length > 0 && (
-                      <div className="flex gap-3">
-                        <span className="text-orange-600 font-medium min-w-[60px]">주의</span>
-                        <span className="text-gray-700">{med.cautions.join(', ')}</span>
-                      </div>
-                    )}
-                    {med.sideEffects.length > 0 && (
-                      <div className="flex gap-3">
-                        <span className="text-gray-500 font-medium min-w-[60px]">부작용</span>
-                        <span className="text-gray-700">{med.sideEffects.join(', ')}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 기저질환 충돌 경고 */}
-                  {med.conflictWarning && (
-                    <div className="mt-3 bg-red-50 border border-red-200 rounded-lg p-3 flex items-start gap-2">
-                      <svg className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                      </svg>
-                      <p className="text-sm text-red-700 font-medium">
-                        {med.conflictWarning}
-                      </p>
-                    </div>
-                  )}
-                </div>
+            <div className="space-y-3">
+              {drugs.map((med, idx) => (
+                <MedicineCard key={idx} medicine={med} index={idx} />
               ))}
             </div>
           </section>
         )}
 
-        {/* 행동 가이드 */}
-        {analysisResult && analysisResult.actionGuide.length > 0 && (
-          <section className="bg-white rounded-xl p-5 shadow-sm border border-gray-100 mb-6">
+        {/* 5. 행동 가이드 — riskLevel 기준 자동 분기 */}
+        {!isLoading && (
+          <section className={`rounded-xl p-5 border mb-6 ${risk.bg} ${risk.border}`}>
             <div className="flex items-center gap-2 mb-3">
-              <svg className="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-              </svg>
-              <h2 className="font-semibold text-gray-900">지금 해야 할 행동</h2>
+              <span className="text-lg">{risk.icon}</span>
+              <h2 className={`font-semibold ${risk.text}`}>지금 해야 할 행동</h2>
             </div>
             <ul className="space-y-2.5">
-              {analysisResult.actionGuide.map((action, idx) => (
+              {risk.actionGuide.map((action, idx) => (
                 <li key={idx} className="flex items-start gap-2.5 text-sm text-gray-700">
-                  <span className="flex-shrink-0 w-5 h-5 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center text-xs font-bold mt-0.5">
+                  <span className={`flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold mt-0.5 ${risk.badgeBg}`}>
                     {idx + 1}
                   </span>
                   <span className="leading-relaxed">{action}</span>
